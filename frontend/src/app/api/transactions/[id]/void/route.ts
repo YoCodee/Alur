@@ -26,10 +26,11 @@ export async function POST(
       return apiError('UNAUTHENTICATED', 'Silakan masuk terlebih dahulu.', 401);
     }
 
-    // Call void_sale RPC
+    // Call void_sale RPC (supports return_stock option for restaurant waste vs return)
     const { error: rpcError } = await supabase.rpc('void_sale', {
       p_tx_id: txId,
       p_reason: parsed.data.reason,
+      p_return_stock: parsed.data.return_stock ?? true,
     });
 
     if (rpcError) {
@@ -40,6 +41,7 @@ export async function POST(
       id: txId,
       status: 'VOID',
       void_reason: parsed.data.reason,
+      return_stock: parsed.data.return_stock ?? true,
     });
   } catch (error) {
     return handleApiError(error);

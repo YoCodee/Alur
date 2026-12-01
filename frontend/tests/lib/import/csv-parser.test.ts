@@ -81,10 +81,11 @@ describe('parseCsvText', () => {
     expect(errors).toContain('Harga modal');
   });
 
-  it('normalizes QRIS payment values', () => {
-    const csv = 'transaction_date,payment_method,sku,quantity,unit_price\n2026-10-20,qris,KP-001,1,\n';
+  it('normalizes QRIS and TRANSFER payment values', () => {
+    const csv = 'transaction_date,payment_method,sku,quantity,unit_price\n2026-10-20,qris,KP-001,1,\n2026-10-20,transfer,KP-001,1,\n';
     const result = parseCsvText(csv, 'SALES');
-    expect(result.rows[0].data.payment_method).toBe('QRIS_SIM');
+    expect(result.rows[0].data.payment_method).toBe('QRIS');
+    expect(result.rows[1].data.payment_method).toBe('TRANSFER');
     // trailing comma produces an empty unit_price cell -> optional, valid
     expect(result.rows[0].errors.length).toBe(0);
   });
@@ -120,7 +121,7 @@ describe('fieldGuide (panduan kolom & nilai yang bisa diisi)', () => {
     const category = MIGRATION_TEMPLATES.EXPENSES.fieldGuide.find((g) => g.field === 'category');
     expect(category?.allowed).toEqual(EXPENSE_CATEGORIES);
     const payment = MIGRATION_TEMPLATES.SALES.fieldGuide.find((g) => g.field === 'payment_method');
-    expect(payment?.allowed).toEqual(['CASH', 'QRIS']);
+    expect(payment?.allowed).toEqual(['CASH', 'QRIS', 'TRANSFER']);
   });
 
   it('contoh baris template memakai kategori yang benar-benar diterima', () => {

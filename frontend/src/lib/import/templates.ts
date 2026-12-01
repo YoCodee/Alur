@@ -5,7 +5,7 @@
 
 import { EXPENSE_CATEGORIES } from '@/lib/validators/expenses';
 
-export type MigrationDataType = 'PRODUCTS' | 'SALES' | 'EXPENSES';
+export type MigrationDataType = 'PRODUCTS' | 'INGREDIENTS' | 'SALES' | 'EXPENSES';
 
 /** One row of the in-app "columns & accepted values" guide. */
 export interface FieldGuideEntry {
@@ -51,6 +51,48 @@ export const MIGRATION_TEMPLATES: Record<MigrationDataType, TemplateSpec> = {
       { field: 'min_stock_alert', hint: 'Batas stok minimum, angka ≥ 0', required: false },
     ],
   },
+  INGREDIENTS: {
+    type: 'INGREDIENTS',
+    columns: [
+      'sku',
+      'name',
+      'category',
+      'base_unit',
+      'purchase_unit',
+      'conversion_factor',
+      'current_stock',
+      'min_stock_alert',
+      'cost_per_1000_units',
+    ],
+    fields: [
+      'sku',
+      'name',
+      'category',
+      'base_unit',
+      'purchase_unit',
+      'conversion_factor',
+      'current_stock',
+      'min_stock_alert',
+      'cost_per_1000_units',
+    ],
+    sampleRows: [
+      ['BHN-KOPI', 'Biji Kopi Arabika', 'Bahan Utama', 'g', 'Kg', '1000', '2000', '300', '180000'],
+      ['BHN-SUSU', 'Susu UHT Full Cream', 'Bahan Utama', 'ml', 'Liter', '1000', '6000', '1000', '19000'],
+      ['BHN-ROTI', 'Roti Burger Bun', 'Bahan Utama', 'pcs', 'Pak', '10', '40', '10', '3000000'],
+    ],
+    needsBranch: true,
+    fieldGuide: [
+      { field: 'sku', hint: 'Kode unik bahan di cabang, mis. BHN-KOPI', required: true },
+      { field: 'name', hint: 'Nama bahan baku, mis. Susu UHT Full Cream', required: true },
+      { field: 'category', hint: 'Kelompok bahan, mis. Bahan Utama / Kemasan', required: false },
+      { field: 'base_unit', hint: 'Satuan pakai di resep — pilih salah satu:', allowed: ['g', 'ml', 'pcs'], required: true },
+      { field: 'purchase_unit', hint: 'Satuan belanja opsional, mis. Kg / Liter / Pak', required: false },
+      { field: 'conversion_factor', hint: 'Isi satuan pakai per 1 satuan beli, mis. 1000 (1 Kg = 1000 g)', required: false },
+      { field: 'current_stock', hint: 'Stok awal dalam satuan pakai (g/ml/pcs), angka ≥ 0', required: false },
+      { field: 'min_stock_alert', hint: 'Batas alert stok tipis dalam satuan pakai', required: false },
+      { field: 'cost_per_1000_units', hint: 'Modal per 1.000 satuan pakai (mis. 19000 utk Rp19.000/1000ml)', required: true },
+    ],
+  },
   SALES: {
     type: 'SALES',
     columns: ['transaction_date', 'payment_method', 'sku', 'quantity', 'unit_price'],
@@ -63,7 +105,7 @@ export const MIGRATION_TEMPLATES: Record<MigrationDataType, TemplateSpec> = {
     needsBranch: true,
     fieldGuide: [
       { field: 'transaction_date', hint: 'Tanggal transaksi: 2026-10-20 atau 20/10/2026', required: true },
-      { field: 'payment_method', hint: 'Metode bayar — tulis persis salah satu:', allowed: ['CASH', 'QRIS'], required: true },
+      { field: 'payment_method', hint: 'Metode bayar — tulis persis salah satu:', allowed: ['CASH', 'QRIS', 'TRANSFER'], required: true },
       { field: 'sku', hint: 'Kode produk yang sudah ada di katalog cabang', required: true },
       { field: 'quantity', hint: 'Jumlah terjual, angka ≥ 1', required: true },
       { field: 'unit_price', hint: 'Harga satuan rupiah, angka ≥ 0 — kosongkan untuk harga katalog', required: false },
@@ -103,6 +145,11 @@ const HEADER_ALIASES: Record<string, string[]> = {
   expense_date: ['expense_date', 'tanggal', 'tanggal pengeluaran', 'tanggalpengeluaran', 'tgl'],
   description: ['description', 'deskripsi', 'keterangan', 'catatan', 'uraian'],
   amount: ['amount', 'jumlah (rp)', 'jumlah rp', 'nominal', 'total', 'biaya', 'pengeluaran'],
+  base_unit: ['base_unit', 'satuan', 'satuan pakai', 'satuan dasar'],
+  purchase_unit: ['purchase_unit', 'satuan beli', 'kemasan beli'],
+  conversion_factor: ['conversion_factor', 'konversi', 'faktor konversi', 'isi per kemasan'],
+  current_stock: ['current_stock', 'stok bahan', 'stokbahan'],
+  cost_per_1000_units: ['cost_per_1000_units', 'modal per 1000', 'harga per 1000'],
 };
 
 /**

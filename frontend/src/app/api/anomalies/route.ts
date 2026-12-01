@@ -5,6 +5,7 @@ import {
   detectExpenseSpike,
   detectRevenueAnomalies,
   detectDuplicateTransactions,
+  detectCashDiscrepancy,
   DetectedAnomaly,
   AnomalySeverity,
 } from '@/lib/anomaly/anomaly-detector';
@@ -304,6 +305,50 @@ export async function GET(request: NextRequest) {
             }
           });
         }
+      });
+    }
+
+    // 5b. Live Detection: Cash Discrepancy from closed POS shifts (v4)
+    let shiftQuery = supabase
+      .from('pos_shifts')
+      .select('id, branch_id, shift_label, opened_by_name, closed_by_name, closed_at, expected_cash, actual_cash, business_date')
+      .eq('org_id', profile.org_id)
+      .eq('status', 'CLOSED')
+      .order('closed_at', { ascending: false })
+      .limit(50);
+
+    if (targetBranchId) {
+      shiftQuery = shiftQuery.eq('branch_id', targetBranchId);
+    }
+
+    const { data: closedShifts, error: shiftAnomErr } = await shiftQuery;
+    if (!shiftAnomErr && closedShifts && closedShifts.length > 0) {
+      closedShifts.forEach((sh) => {
+        if (sh.expected_cash == null || sh.actual_cash == null) return;
+        const cashAnomaly = detectCashDiscrepancy(
+          Number(sh.expected_cash),
+          Number(sh.actual_cash),
+          sh.branch_id,
+          branchNameMap.get(sh.branch_id)
+        );
+        if (!cashAnomaly) return;
+
+        const liveId = `live-shift-${sh.id}`;
+        const isResolved = isLiveAnomalyResolved(liveId);
+        if (filterStatus === 'OPEN' && isResolved) return;
+        if (filterStatus === 'RESOLVED' && !isResolved) return;
+
+        combinedAnomalies.push({
+          ...cashAnomaly,
+          id: liveId,
+          entity_id: sh.id,
+          title: `${cashAnomaly.title} — ${sh.shift_label}`,
+          description: `${cashAnomaly.description} (${sh.shift_label}, kasir: ${sh.closed_by_name || sh.opened_by_name})`,
+          detected_at: sh.closed_at || sh.business_date,
+          is_resolved: isResolved,
+          resolved_at: resolvedLiveAnomalies.get(liveId)?.resolved_at || null,
+          resolution_note: resolvedLiveAnomalies.get(liveId)?.note || null,
+        });
       });
     }
 

@@ -27,6 +27,7 @@ export async function POST(request: NextRequest) {
       items,
       payment_method,
       input_method,
+      voice_transcript,
       client_tx_id,
       cash_tendered,
     } = parsed.data;
@@ -37,6 +38,7 @@ export async function POST(request: NextRequest) {
       p_items: items,
       p_payment_method: payment_method,
       p_input_method: input_method,
+      p_voice_transcript: voice_transcript ?? null,
       p_client_tx_id: client_tx_id ?? null,
     });
 
@@ -68,7 +70,9 @@ export async function POST(request: NextRequest) {
           quantity,
           unit_cost,
           unit_price,
-          subtotal
+          subtotal,
+          item_note,
+          modifiers
         )
       `)
       .eq('id', txId)
@@ -135,7 +139,9 @@ export async function GET(request: NextRequest) {
           quantity,
           unit_cost,
           unit_price,
-          subtotal
+          subtotal,
+          item_note,
+          modifiers
         )
       `,
         { count: 'exact' }
@@ -153,7 +159,11 @@ export async function GET(request: NextRequest) {
       query = query.eq('status', status);
     }
     if (paymentMethod) {
-      query = query.eq('payment_method', paymentMethod);
+      if (paymentMethod === 'QRIS') {
+        query = query.in('payment_method', ['QRIS', 'QRIS_SIM']);
+      } else {
+        query = query.eq('payment_method', paymentMethod);
+      }
     }
 
     const { data, count, error } = await query;

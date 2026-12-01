@@ -7,8 +7,10 @@ import { MetricStrip, MetricItem } from '@/components/ui/metric-strip';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { EmptyState } from '@/components/ui/empty-state';
+import { ShiftHistoryPanel } from '@/components/pos/shift-history-panel';
 import {
   Receipt,
+  Clock,
   Filter,
   Calendar,
   Store,
@@ -42,6 +44,8 @@ interface TransactionItem {
   unit_cost: number;
   unit_price: number;
   subtotal: number;
+  item_note?: string | null;
+  modifiers?: Array<{ id: string; name: string; extra_price: number }>;
 }
 
 interface Transaction {
@@ -53,7 +57,7 @@ interface Transaction {
   transaction_date: string;
   business_date: string;
   input_method: 'MANUAL' | 'VOICE' | 'IMPORT' | 'DEMO';
-  payment_method: 'CASH' | 'QRIS_SIM';
+  payment_method: 'CASH' | 'QRIS' | 'TRANSFER' | 'QRIS_SIM' | string;
   status: 'COMPLETED' | 'VOID';
   total_revenue: number;
   total_cogs: number;
@@ -69,6 +73,7 @@ export default function TransactionsPage() {
   const [currentUserRole, setCurrentUserRole] = useState<string>('OWNER');
   const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [activeTab, setActiveTab] = useState<'transactions' | 'shifts'>('transactions');
 
   // Filters
   const [selectedBranchId, setSelectedBranchId] = useState<string>('ALL');
@@ -87,6 +92,7 @@ export default function TransactionsPage() {
   // Void Modal State
   const [voidingTx, setVoidingTx] = useState<Transaction | null>(null);
   const [voidReason, setVoidReason] = useState('');
+  const [voidReturnStock, setVoidReturnStock] = useState<boolean>(true);
   const [voidSubmitting, setVoidSubmitting] = useState(false);
 
   // Fetch Current User
@@ -213,7 +219,10 @@ export default function TransactionsPage() {
       const res = await fetch(`/api/transactions/${voidingTx.id}/void`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ reason: voidReason.trim() }),
+        body: JSON.stringify({
+          reason: voidReason.trim(),
+          return_stock: voidReturnStock,
+        }),
       });
 
       const json = await res.json();
@@ -221,9 +230,14 @@ export default function TransactionsPage() {
         throw new Error(json.error?.message || 'Gagal membatalkan transaksi.');
       }
 
-      alert('Transaksi berhasil dibatalkan dan stok telah dikembalikan ke cabang.');
+      alert(
+        voidReturnStock
+          ? 'Transaksi dibatalkan dan stok produk/bahan telah dikembalikan ke gudang cabang.'
+          : 'Transaksi dibatalkan dan bahan/produk terpakai telah dicatat sebagai kerugian Waste.'
+      );
       setVoidingTx(null);
       setVoidReason('');
+      setVoidReturnStock(true);
       if (selectedTx?.id === voidingTx.id) {
         setSelectedTx(null);
       }
@@ -340,6 +354,38 @@ export default function TransactionsPage() {
         </div>
       </div>
 
+      {/* Sub-navigation Tabs: Transaksi vs Riwayat Shift */}
+      <div className="flex items-center gap-2 border-b border-slate-200 pb-3">
+        <button
+          type="button"
+          onClick={() => setActiveTab('transactions')}
+          className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition-colors cursor-pointer ${
+            activeTab === 'transactions'
+              ? 'bg-brand-600 text-white shadow-xs'
+              : 'bg-white text-slate-600 border border-slate-200 hover:bg-slate-50'
+          }`}
+        >
+          <Receipt className="w-3.5 h-3.5" />
+          <span>Transaksi Penjualan</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => setActiveTab('shifts')}
+          className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition-colors cursor-pointer ${
+            activeTab === 'shifts'
+              ? 'bg-brand-600 text-white shadow-xs'
+              : 'bg-white text-slate-600 border border-slate-200 hover:bg-slate-50'
+          }`}
+        >
+          <Clock className="w-3.5 h-3.5" />
+          <span>Riwayat Shift &amp; Z-Report</span>
+        </button>
+      </div>
+
+      {activeTab === 'shifts' ? (
+        <ShiftHistoryPanel branches={branches} />
+      ) : (
+        <>
       {/* Summary KPI Strip (Pola refrence1 (4).png) */}
       <MetricStrip
         title="Ringkasan Transaksi"
@@ -430,8 +476,9 @@ export default function TransactionsPage() {
               className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-lg text-xs font-bold text-slate-900 focus:outline-hidden focus:ring-2 focus:ring-brand-500 cursor-pointer"
             >
               <option value="ALL">Semua Metode Pembayaran</option>
-              <option value="CASH">Tunai</option>
-              <option value="QRIS_SIM">QRIS Simulasi</option>
+              <option value="CASH">Cash (Tunai)</option>
+              <option value="QRIS">QRIS</option>
+              <option value="TRANSFER">Transfer</option>
             </select>
           </div>
 
@@ -524,7 +571,11 @@ export default function TransactionsPage() {
                         <span className="inline-flex items-center gap-1 font-semibold text-slate-700">
                           {tx.payment_method === 'CASH' ? (
                             <>
-                              <Banknote className="w-3.5 h-3.5 text-slate-500" /> Tunai
+                              <Banknote className="w-3.5 h-3.5 text-slate-500" /> Cash
+                            </>
+                          ) : tx.payment_method === 'TRANSFER' ? (
+                            <>
+                              <CreditCard className="w-3.5 h-3.5 text-brand-600" /> Transfer
                             </>
                           ) : (
                             <>
@@ -680,7 +731,11 @@ export default function TransactionsPage() {
                 <div className="bg-slate-50 p-3 rounded-lg border border-slate-100">
                   <span className="text-slate-500 block text-[11px]">Metode Pembayaran</span>
                   <span className="font-bold text-slate-800">
-                    {selectedTx.payment_method === 'CASH' ? 'Tunai' : 'QRIS Simulasi'}
+                    {selectedTx.payment_method === 'CASH'
+                      ? 'Cash (Tunai)'
+                      : selectedTx.payment_method === 'TRANSFER'
+                      ? 'Transfer'
+                      : 'QRIS'}
                   </span>
                 </div>
                 <div className="bg-slate-50 p-3 rounded-lg border border-slate-100">
@@ -708,7 +763,17 @@ export default function TransactionsPage() {
                       {selectedTx.transaction_items?.map((item) => (
                         <tr key={item.id}>
                           <td className="p-2.5 font-medium text-slate-800">
-                            {item.product_name}
+                            <div>{item.product_name}</div>
+                            {item.modifiers && item.modifiers.length > 0 && (
+                              <div className="text-[10px] text-brand-700 font-normal">
+                                + {item.modifiers.map((m) => m.name).join(', ')}
+                              </div>
+                            )}
+                            {item.item_note && (
+                              <div className="text-[10px] text-slate-500 italic font-normal">
+                                Catatan: {item.item_note}
+                              </div>
+                            )}
                           </td>
                           <td className="p-2.5 text-center text-slate-600 font-mono">
                             {item.quantity}
@@ -813,9 +878,39 @@ export default function TransactionsPage() {
                 <strong className="text-slate-900 font-mono">
                   {formatRupiah(voidingTx.total_revenue)}
                 </strong>
-                . Seluruh item produk akan{' '}
-                <strong className="text-emerald-700">otomatis dikembalikan ke stok cabang</strong> secara aman.
+                . Pilih perlakuan stok barang / bahan baku:
               </p>
+
+              <div className="space-y-2">
+                <button
+                  type="button"
+                  onClick={() => setVoidReturnStock(true)}
+                  className={`w-full p-2.5 rounded-lg border text-left text-xs cursor-pointer ${
+                    voidReturnStock
+                      ? 'border-emerald-500 bg-emerald-50/70 text-emerald-900'
+                      : 'border-slate-200 text-slate-600'
+                  }`}
+                >
+                  <div className="font-bold">Kembalikan ke Stok Gudang</div>
+                  <div className="text-[11px] opacity-80">
+                    Salah ketik kasir / pesanan belum dimasak (stok utuh kembali).
+                  </div>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setVoidReturnStock(false)}
+                  className={`w-full p-2.5 rounded-lg border text-left text-xs cursor-pointer ${
+                    !voidReturnStock
+                      ? 'border-rose-500 bg-rose-50/70 text-rose-900'
+                      : 'border-slate-200 text-slate-600'
+                  }`}
+                >
+                  <div className="font-bold">Catat sebagai Waste (Terbuang)</div>
+                  <div className="text-[11px] opacity-80">
+                    Batal setelah makanan dimasak / kemasan dibuka (masuk kerugian bahan).
+                  </div>
+                </button>
+              </div>
 
               <div className="space-y-1">
                 <label className="block text-xs font-semibold text-slate-700">
@@ -864,6 +959,8 @@ export default function TransactionsPage() {
             </form>
           </div>
         </div>
+      )}
+        </>
       )}
     </div>
   );

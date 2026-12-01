@@ -23,6 +23,7 @@ import {
   Check,
   ArrowRight,
   TrendingUp,
+  Flame,
   X,
 } from 'lucide-react';
 import { StockTransferRecommendation } from '@/lib/stock/transfer-recommender';
@@ -48,6 +49,7 @@ interface Product {
   sku: string;
   name: string;
   category: string;
+  inventory_mode?: 'DIRECT' | 'RECIPE' | 'NONE';
   cost_price: number;
   selling_price: number;
   stock: number;
@@ -102,6 +104,12 @@ export default function StockPage() {
   const [adjustNewStock, setAdjustNewStock] = useState<number | ''>('');
   const [adjustReason, setAdjustReason] = useState('');
   const [adjustSubmitting, setAdjustSubmitting] = useState(false);
+
+  // Waste Modal State (for damaged/expired retail items)
+  const [wasteProduct, setWasteProduct] = useState<Product | null>(null);
+  const [wasteQty, setWasteQty] = useState<number | ''>('');
+  const [wasteReason, setWasteReason] = useState('');
+  const [wasteSubmitting, setWasteSubmitting] = useState(false);
 
   // Transfer Tab State
   const [fromBranchId, setFromBranchId] = useState<string>('');
@@ -217,9 +225,10 @@ export default function StockPage() {
     return map;
   }, [branches]);
 
-  // Filtered Products for Inventory Tab
+  // Filtered Products for Inventory Tab (only DIRECT retail products have physical product stock)
   const filteredProducts = useMemo(() => {
     return products.filter((p) => {
+      if ((p.inventory_mode || 'DIRECT') !== 'DIRECT') return false;
       const matchBranch = selectedBranchId === 'ALL' || p.branch_id === selectedBranchId;
       const q = searchQuery.toLowerCase().trim();
       const matchQuery =
@@ -477,6 +486,10 @@ export default function StockPage() {
       case 'RESTOCK':
         variant = 'success';
         label = 'Barang Masuk';
+        break;
+      case 'WASTE':
+        variant = 'danger';
+        label = 'Barang Rusak / Waste';
         break;
       case 'ADJUSTMENT':
         variant = 'warning';
@@ -842,6 +855,20 @@ export default function StockPage() {
                                   title="Penyesuaian stok opname fisik"
                                 >
                                   <RefreshCw className="w-3 h-3 text-slate-500" /> Sesuaikan
+                                </Button>
+                                <Button
+                                  variant="secondary"
+                                  size="sm"
+                                  disabled={p.stock <= 0}
+                                  onClick={() => {
+                                    setWasteProduct(p);
+                                    setWasteQty('');
+                                    setWasteReason('');
+                                  }}
+                                  className="h-7 text-[11px] text-rose-700 hover:text-rose-800 hover:bg-rose-50 border-rose-200 flex items-center gap-1"
+                                  title="Catat produk rusak / kedaluwarsa"
+                                >
+                                  <Flame className="w-3 h-3 text-rose-600" /> Waste
                                 </Button>
                               </div>
                             </td>
@@ -1565,6 +1592,105 @@ export default function StockPage() {
                     ) : (
                       'Simpan Penyesuaian'
                     )}
+                  </Button>
+                </div>
+              </form>
+            </div>
+          </div>
+        )}
+
+        {/* WASTE RETAIL PRODUCT MODAL */}
+        {wasteProduct && (
+          <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
+            <div className="bg-white rounded-2xl max-w-md w-full shadow-2xl border border-slate-200 overflow-hidden">
+              <div className="px-6 py-4 bg-rose-50 border-b border-rose-100 flex items-center justify-between">
+                <div>
+                  <h3 className="text-base font-bold text-rose-900">Catat Produk Rusak (Waste)</h3>
+                  <p className="text-xs text-rose-700">
+                    {wasteProduct.name} • Stok tersedia: {wasteProduct.stock}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setWasteProduct(null)}
+                  className="text-rose-400 hover:text-rose-700 p-1"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+              <form
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  if (!wasteProduct || !wasteQty || Number(wasteQty) <= 0) return;
+                  setWasteSubmitting(true);
+                  setErrorMsg(null);
+                  try {
+                    const res = await fetch('/api/stock/waste', {
+                      method: 'POST',
+                      headers: { 'Content-Type': 'application/json' },
+                      body: JSON.stringify({
+                        product_id: wasteProduct.id,
+                        quantity: Number(wasteQty),
+                        reason: wasteReason.trim(),
+                      }),
+                    });
+                    const json = await res.json();
+                    if (!res.ok) throw new Error(json?.error?.message || 'Gagal mencatat waste.');
+                    setWasteProduct(null);
+                    fetchProducts();
+                    fetchMovements();
+                  } catch (err) {
+                    setErrorMsg(err instanceof Error ? err.message : 'Gagal mencatat waste.');
+                  } finally {
+                    setWasteSubmitting(false);
+                  }
+                }}
+                className="p-6 space-y-4"
+              >
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    Jumlah Rusak / Kedaluwarsa *
+                  </label>
+                  <input
+                    type="number"
+                    required
+                    min="1"
+                    max={wasteProduct.stock}
+                    value={wasteQty}
+                    onChange={(e) => setWasteQty(e.target.value ? Number(e.target.value) : '')}
+                    className="w-full h-10 px-3 border border-slate-300 rounded-xl text-xs font-mono font-bold"
+                  />
+                  {Number(wasteQty) > 0 && (
+                    <p className="text-[11px] text-rose-600 mt-1">
+                      Nilai kerugian stok: {formatRupiah(Number(wasteQty) * wasteProduct.cost_price)}
+                    </p>
+                  )}
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    Alasan Kerusakan *
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={wasteReason}
+                    onChange={(e) => setWasteReason(e.target.value)}
+                    placeholder="Contoh: Kemasan bocor / melewati tanggal kedaluwarsa"
+                    className="w-full h-10 px-3 border border-slate-300 rounded-xl text-xs"
+                  />
+                </div>
+                <div className="flex justify-end gap-2 pt-2">
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    type="button"
+                    onClick={() => setWasteProduct(null)}
+                  >
+                    Batal
+                  </Button>
+                  <Button variant="destructive-solid" size="sm" type="submit" disabled={wasteSubmitting}>
+                    {wasteSubmitting && <Loader2 className="w-3.5 h-3.5 animate-spin mr-1.5" />}
+                    Catat Waste
                   </Button>
                 </div>
               </form>

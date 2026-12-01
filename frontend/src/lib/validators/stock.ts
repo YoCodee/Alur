@@ -65,6 +65,20 @@ export const restockRecommendationQuerySchema = z.object({
     .nullable(),
 });
 
+export const wasteProductSchema = z.object({
+  product_id: pgUuid('Format ID produk tidak valid'),
+  quantity: z
+    .number()
+    .int('Jumlah barang rusak harus bilangan bulat')
+    .positive('Jumlah barang rusak minimal 1')
+    .max(1000000, 'Jumlah melebihi batas'),
+  reason: z
+    .string()
+    .trim()
+    .min(3, 'Alasan barang rusak minimal 3 karakter')
+    .max(500, 'Alasan barang rusak maksimal 500 karakter'),
+});
+
 export type RestockRecommendationInput = z.infer<typeof restockRecommendationQuerySchema>;
 
 export type RestockProductInput = z.infer<typeof restockProductSchema>;

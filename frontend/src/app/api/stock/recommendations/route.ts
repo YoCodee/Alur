@@ -44,16 +44,41 @@ export async function GET(request: NextRequest) {
     const branchMap = new Map<string, string>();
     (branches || []).forEach((b) => branchMap.set(b.id, b.name));
 
-    // 2. Fetch all active products
-    const { data: products, error: productError } = await supabase
+    // 2. Fetch all active DIRECT retail products (RECIPE menus are balanced via ingredients)
+    let productList: Array<{
+      id: string;
+      branch_id: string;
+      sku: string;
+      name: string;
+      category: string;
+      inventory_mode?: string;
+      selling_price: number;
+      cost_price: number;
+      stock: number;
+      min_stock_alert: number;
+    }> = [];
+
+    const { data: v2Products, error: v2Err } = await supabase
       .from('products')
-      .select('id, branch_id, sku, name, category, selling_price, cost_price, stock, min_stock_alert')
+      .select('id, branch_id, sku, name, category, inventory_mode, selling_price, cost_price, stock, min_stock_alert')
       .eq('org_id', profile.org_id)
       .eq('is_active', true);
 
-    if (productError) return handleApiError(productError);
-
-    const productList = products || [];
+    if (v2Err) {
+      if (v2Err.code === '42703') {
+        const { data: v1Products, error: v1Err } = await supabase
+          .from('products')
+          .select('id, branch_id, sku, name, category, selling_price, cost_price, stock, min_stock_alert')
+          .eq('org_id', profile.org_id)
+          .eq('is_active', true);
+        if (v1Err) return handleApiError(v1Err);
+        productList = v1Products || [];
+      } else {
+        return handleApiError(v2Err);
+      }
+    } else {
+      productList = (v2Products || []).filter((p) => (p.inventory_mode || 'DIRECT') === 'DIRECT');
+    }
 
     // 3. Compute daily sales velocity (last 14 days)
     // Fetch transaction items from completed transactions in the last 14 days

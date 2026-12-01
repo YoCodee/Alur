@@ -11,6 +11,7 @@ import {
   RefreshCw,
   ShoppingCart,
   UploadCloud,
+  UtensilsCrossed,
   Wallet,
   X,
 } from 'lucide-react';
@@ -31,6 +32,7 @@ const BATCH_SIZE = 500;
 
 const TYPE_META: Record<MigrationDataType, { label: string; icon: React.ComponentType<{ className?: string }>; desc: string }> = {
   PRODUCTS: { label: 'Katalog + Stok Awal', icon: Package, desc: 'Master produk, harga, dan stok per cabang.' },
+  INGREDIENTS: { label: 'Bahan Baku Dapur', icon: UtensilsCrossed, desc: 'Master bahan mentah F&B (gram/ml/pcs), konversi beli, dan stok awal.' },
   SALES: { label: 'Riwayat Penjualan', icon: ShoppingCart, desc: 'Transaksi historis; stok tidak dipotong (sudah diwakili stok awal).' },
   EXPENSES: { label: 'Pengeluaran', icon: Wallet, desc: 'Catatan biaya historis per kategori.' },
 };

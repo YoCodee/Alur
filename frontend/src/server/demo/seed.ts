@@ -252,7 +252,24 @@ export async function seedDemoData(input: DemoSeedInput): Promise<SeedResult> {
   // Data bisnis org demo dihapus (kecuali organizations dan profiles).
   // Bertahap sesuai ketergantungan FK — tabel anak pada gelombang pertama,
   // transaksi & produk pada gelombang kedua; tiap gelombang paralel.
+  // Cek apakah tabel Hybrid POS v2 (`ingredients`) sudah tersedia di database.
+  const { error: v2ProbeError } = await client
+    .from('ingredients')
+    .select('id')
+    .limit(1);
+  const hasBomSchema = !v2ProbeError;
+
   const deleteWaves: [string, string][][] = [
+    ...(hasBomSchema
+      ? ([
+          [
+            ['product_recipes', 'org_id'],
+            ['product_modifiers', 'org_id'],
+            ['ingredient_transfers', 'org_id'],
+            ['ingredient_movements', 'org_id'],
+          ],
+        ] as [string, string][][])
+      : []),
     [
       ['transaction_items', 'org_id'],
       ['stock_transfers', 'org_id'],
@@ -265,6 +282,7 @@ export async function seedDemoData(input: DemoSeedInput): Promise<SeedResult> {
     [
       ['transactions', 'org_id'],
       ['products', 'org_id'],
+      ...(hasBomSchema ? ([['ingredients', 'org_id']] as [string, string][]) : []),
     ],
   ];
 
@@ -785,6 +803,246 @@ export async function seedDemoData(input: DemoSeedInput): Promise<SeedResult> {
   }
 
   await bulkInsert(client, 'expenses', expenses);
+
+  // ------------------------------------------- 7. Hybrid POS v2 (BOM & Bahan Baku)
+  if (hasBomSchema) {
+    const DEMO_INGREDIENTS = [
+      { sku: 'BHN-KOPI', name: 'Biji Kopi Arabika', category: 'Bahan Utama', base_unit: 'g', purchase_unit: 'Kg', conversion_factor: 1000, stock: 2400, min_alert: 500, cost_1000: 180000 },
+      { sku: 'BHN-SUSU', name: 'Susu UHT Full Cream', category: 'Bahan Utama', base_unit: 'ml', purchase_unit: 'Liter', conversion_factor: 1000, stock: 9500, min_alert: 2000, cost_1000: 19000 },
+      { sku: 'BHN-AREN', name: 'Sirup Gula Aren', category: 'Bahan Utama', base_unit: 'ml', purchase_unit: 'Botol', conversion_factor: 1000, stock: 2200, min_alert: 500, cost_1000: 45000 },
+      { sku: 'BHN-ROTI', name: 'Roti Tawar Tebal', category: 'Bahan Utama', base_unit: 'pcs', purchase_unit: 'Pak', conversion_factor: 10, stock: 45, min_alert: 12, cost_1000: 2500000 },
+      { sku: 'BHN-KEJU', name: 'Keju Slice Cheddar', category: 'Topping', base_unit: 'pcs', purchase_unit: 'Pak', conversion_factor: 10, stock: 30, min_alert: 8, cost_1000: 2000000 },
+      { sku: 'BHN-CUP', name: 'Cup & Tutup Plastik', category: 'Kemasan', base_unit: 'pcs', purchase_unit: 'Slop', conversion_factor: 50, stock: 180, min_alert: 50, cost_1000: 1000000 },
+    ];
+
+    const ingRows: InsertRow[] = [];
+    const ingIdMap = new Map<string, string>(); // `${branchName}:${sku}` -> id
+
+    BRANCHES.forEach((bSpec) => {
+      const bId = branchIds.get(bSpec.name);
+      if (!bId) return;
+      DEMO_INGREDIENTS.forEach((ing) => {
+        const id = makeUuid(rng);
+        // Buat Bantul memiliki stok Biji Kopi menipis agar rekomendasi BOM aktif
+        const adjustedStock =
+          bSpec.name === 'Bantul' && ing.sku === 'BHN-KOPI' ? 320 : ing.stock;
+        ingIdMap.set(`${bSpec.name}:${ing.sku}`, id);
+        ingRows.push({
+          id,
+          org_id: orgId,
+          branch_id: bId,
+          sku: ing.sku,
+          name: ing.name,
+          category: ing.category,
+          base_unit: ing.base_unit,
+          purchase_unit: ing.purchase_unit,
+          conversion_factor: ing.conversion_factor,
+          current_stock: adjustedStock,
+          min_stock_alert: ing.min_alert,
+          cost_per_1000_units: ing.cost_1000,
+          is_active: true,
+        });
+      });
+    });
+
+    await bulkInsert(client, 'ingredients', ingRows);
+
+    // Konversi beberapa menu utama menjadi mode RECIPE + tambahkan modifier & barcode retail
+    const recipeRows: InsertRow[] = [];
+    const modifierRows: InsertRow[] = [];
+    const wasteMovRows: InsertRow[] = [];
+
+    for (const bSpec of BRANCHES) {
+      const bId = branchIds.get(bSpec.name);
+      const bProds = catalog.get(bSpec.name) || [];
+      if (!bId) continue;
+
+      const kopsu = bProds.find((p) => p.sku === 'KP-001');
+      const latte = bProds.find((p) => p.sku === 'KP-004');
+      const roti = bProds.find((p) => p.sku === 'MK-001');
+      const mineral = bProds.find((p) => p.sku === 'KP-007');
+
+      if (mineral) {
+        await client
+          .from('products')
+          .update({ barcode: '8996001600146', inventory_mode: 'DIRECT' })
+          .eq('id', mineral.id);
+      }
+
+      // Catatan: KP-001 tetap DIRECT pada cabang demo agar skenario uji S2/S3 mutasi produk tetap aktif,
+      // sementara Latte (KP-004) & Roti Bakar (MK-001) memakai mode RECIPE penuh dengan Modifier!
+      if (latte) {
+        await client
+          .from('products')
+          .update({ inventory_mode: 'RECIPE', stock: 0 })
+          .eq('id', latte.id);
+        recipeRows.push(
+          {
+            org_id: orgId,
+            branch_id: bId,
+            product_id: latte.id,
+            ingredient_id: ingIdMap.get(`${bSpec.name}:BHN-KOPI`),
+            quantity_needed: 18,
+          },
+          {
+            org_id: orgId,
+            branch_id: bId,
+            product_id: latte.id,
+            ingredient_id: ingIdMap.get(`${bSpec.name}:BHN-SUSU`),
+            quantity_needed: 180,
+          },
+          {
+            org_id: orgId,
+            branch_id: bId,
+            product_id: latte.id,
+            ingredient_id: ingIdMap.get(`${bSpec.name}:BHN-CUP`),
+            quantity_needed: 1,
+          }
+        );
+        modifierRows.push({
+          org_id: orgId,
+          branch_id: bId,
+          product_id: latte.id,
+          name: 'Extra Shot Espresso',
+          extra_price: 5000,
+          ingredient_id: ingIdMap.get(`${bSpec.name}:BHN-KOPI`),
+          quantity_needed: 9,
+          is_active: true,
+        });
+      }
+
+      if (roti) {
+        await client
+          .from('products')
+          .update({ inventory_mode: 'RECIPE', stock: 0 })
+          .eq('id', roti.id);
+        recipeRows.push({
+          org_id: orgId,
+          branch_id: bId,
+          product_id: roti.id,
+          ingredient_id: ingIdMap.get(`${bSpec.name}:BHN-ROTI`),
+          quantity_needed: 2,
+        });
+        modifierRows.push({
+          org_id: orgId,
+          branch_id: bId,
+          product_id: roti.id,
+          name: 'Extra Keju Slice',
+          extra_price: 4000,
+          ingredient_id: ingIdMap.get(`${bSpec.name}:BHN-KEJU`),
+          quantity_needed: 1,
+          is_active: true,
+        });
+      }
+
+      if (kopsu) {
+        modifierRows.push({
+          org_id: orgId,
+          branch_id: bId,
+          product_id: kopsu.id,
+          name: 'Less Sugar',
+          extra_price: 0,
+          ingredient_id: null,
+          quantity_needed: 0,
+          is_active: true,
+        });
+      }
+
+      // Contoh riwayat waste bahan susu basi di Malioboro kemarin
+      if (bSpec.name === 'Malioboro') {
+        const susuId = ingIdMap.get('Malioboro:BHN-SUSU');
+        if (susuId) {
+          const yday = format(subDays(new Date(`${today}T12:00:00Z`), 1), 'yyyy-MM-dd');
+          wasteMovRows.push({
+            org_id: orgId,
+            branch_id: bId,
+            ingredient_id: susuId,
+            movement_type: 'WASTE',
+            quantity_change: -500,
+            stock_after: 9500,
+            total_cost: 9500,
+            business_date: yday,
+            note: 'Susu kemasan terbuka asam saat pengecekan pagi',
+            created_by: actorUserId,
+            created_at: `${yday}T09:15:00+07:00`,
+          });
+        }
+      }
+    }
+
+    if (recipeRows.length > 0) await bulkInsert(client, 'product_recipes', recipeRows);
+    if (modifierRows.length > 0) await bulkInsert(client, 'product_modifiers', modifierRows);
+    if (wasteMovRows.length > 0) await bulkInsert(client, 'ingredient_movements', wasteMovRows);
+
+    // ------------------------------------------- 8. Master Vendor Demo (v3)
+    const { error: vendorProbeError } = await client.from('vendors').select('id').limit(1);
+    if (!vendorProbeError) {
+      await client.from('purchase_order_items').delete().eq('org_id', orgId);
+      await client.from('purchase_orders').delete().eq('org_id', orgId);
+      await client.from('vendors').delete().eq('org_id', orgId);
+
+      const vKopiId = makeUuid(rng);
+      const vSusuId = makeUuid(rng);
+      const vKemasanId = makeUuid(rng);
+
+      await bulkInsert(client, 'vendors', [
+        {
+          id: vKopiId,
+          org_id: orgId,
+          name: 'Roastery Kopi Nusantara',
+          contact_person: 'Mas Dimas',
+          whatsapp_number: '6281200001001',
+          category: 'Biji Kopi & Sirup',
+          lead_time_days: 2,
+          is_active: true,
+        },
+        {
+          id: vSusuId,
+          org_id: orgId,
+          name: 'Grosir Susu & Roti Makmur',
+          contact_person: 'Pak Hendra',
+          whatsapp_number: '6281200001002',
+          category: 'Susu, Roti & Keju',
+          lead_time_days: 1,
+          is_active: true,
+        },
+        {
+          id: vKemasanId,
+          org_id: orgId,
+          name: 'Distributor Air & Kemasan Jaya',
+          contact_person: 'Ibu Sari',
+          whatsapp_number: '6281200001003',
+          category: 'Minuman Retail & Cup',
+          lead_time_days: 1,
+          is_active: true,
+        },
+      ]);
+
+      // Hubungkan bahan baku & produk demo ke vendor langganan
+      await Promise.all([
+        client
+          .from('ingredients')
+          .update({ vendor_id: vKopiId, min_order_qty: 2 })
+          .eq('org_id', orgId)
+          .in('sku', ['BHN-KOPI', 'BHN-AREN']),
+        client
+          .from('ingredients')
+          .update({ vendor_id: vSusuId, min_order_qty: 4 })
+          .eq('org_id', orgId)
+          .in('sku', ['BHN-SUSU', 'BHN-ROTI', 'BHN-KEJU']),
+        client
+          .from('ingredients')
+          .update({ vendor_id: vKemasanId, min_order_qty: 2 })
+          .eq('org_id', orgId)
+          .eq('sku', 'BHN-CUP'),
+        client
+          .from('products')
+          .update({ vendor_id: vKemasanId, min_order_qty: 24 })
+          .eq('org_id', orgId)
+          .eq('sku', 'KP-007'),
+      ]);
+    }
+  }
 
   const durationMs = Date.now() - startedAt;
 

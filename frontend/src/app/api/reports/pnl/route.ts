@@ -5,6 +5,7 @@ import {
   calculateFinancialReport,
   LedgerTransaction,
   LedgerExpense,
+  LedgerWasteLoss,
   LedgerBranch,
 } from '@/lib/finance/auto-ledger';
 import {
@@ -240,10 +241,62 @@ export async function GET(request: NextRequest) {
       ? branches.filter((b) => b.id === targetBranchId)
       : branches;
 
+    // 3b. Fetch Waste losses (both raw ingredients & retail product waste)
+    const wasteLosses: LedgerWasteLoss[] = [];
+    try {
+      let ingWasteQuery = supabase
+        .from('ingredient_movements')
+        .select('branch_id, business_date, total_cost')
+        .eq('org_id', profile.org_id)
+        .eq('movement_type', 'WASTE')
+        .gte('business_date', startDate)
+        .lte('business_date', endDate);
+
+      let prodWasteQuery = supabase
+        .from('stock_movements')
+        .select('branch_id, business_date, total_cost')
+        .eq('org_id', profile.org_id)
+        .eq('movement_type', 'WASTE')
+        .gte('business_date', startDate)
+        .lte('business_date', endDate);
+
+      if (targetBranchId) {
+        ingWasteQuery = ingWasteQuery.eq('branch_id', targetBranchId);
+        prodWasteQuery = prodWasteQuery.eq('branch_id', targetBranchId);
+      }
+
+      const [ingWasteRes, prodWasteRes] = await Promise.all([
+        ingWasteQuery,
+        prodWasteQuery,
+      ]);
+
+      if (!ingWasteRes.error && ingWasteRes.data) {
+        ingWasteRes.data.forEach((w) => {
+          wasteLosses.push({
+            branch_id: w.branch_id,
+            business_date: w.business_date,
+            amount: Number(w.total_cost || 0),
+          });
+        });
+      }
+      if (!prodWasteRes.error && prodWasteRes.data) {
+        prodWasteRes.data.forEach((w) => {
+          wasteLosses.push({
+            branch_id: w.branch_id,
+            business_date: w.business_date,
+            amount: Number(w.total_cost || 0),
+          });
+        });
+      }
+    } catch {
+      // Graceful fallback if waste columns/tables are not yet migrated
+    }
+
     // 4. Calculate comprehensive financial report
     const report = calculateFinancialReport({
       transactions: ledgerTransactions,
       expenses: ledgerExpenses,
+      wasteLosses,
       branches: activeBranches,
       startDate,
       endDate,

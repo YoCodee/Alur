@@ -217,3 +217,104 @@ export const getForecastsTool: ToolDefinition = {
     return result;
   },
 };
+
+/**
+ * get_ingredient_status: raw F&B ingredient stock health & recent kitchen waste summary.
+ */
+export const getIngredientStatusTool: ToolDefinition = {
+  declaration: {
+    name: 'get_ingredient_status',
+    description:
+      'Ambil status bahan baku dapur F&B (stok gram/ml/pcs saat ini, batas alert minimum, satuan beli) serta ringkasan kerugian bahan rusak/basi (waste) 30 hari terakhir.',
+    parameters: {
+      type: 'OBJECT',
+      description: 'Parameter kondisi bahan baku dapur.',
+      properties: {
+        branch_id: { type: 'STRING', description: 'ID cabang opsional.' },
+        filter: {
+          type: 'STRING',
+          description: 'CRITICAL = stok <= alert minimum, ALL = semua bahan baku.',
+          enum: ['CRITICAL', 'ALL'],
+        },
+      },
+      required: [],
+    },
+  },
+  schema: z
+    .object({
+      branch_id: z.string().uuid().optional(),
+      filter: z.enum(['CRITICAL', 'ALL']).optional(),
+    })
+    .strict(),
+  async execute(context, args) {
+    const branchId = typeof args.branch_id === 'string' ? args.branch_id : undefined;
+    const filter = typeof args.filter === 'string' ? args.filter : 'ALL';
+
+    let ingQuery = context.supabase
+      .from('ingredients')
+      .select(
+        'id, branch_id, sku, name, category, base_unit, purchase_unit, conversion_factor, current_stock, min_stock_alert, cost_per_1000_units'
+      )
+      .eq('org_id', context.orgId)
+      .eq('is_active', true);
+
+    let wasteQuery = context.supabase
+      .from('ingredient_movements')
+      .select('branch_id, total_cost, business_date')
+      .eq('org_id', context.orgId)
+      .eq('movement_type', 'WASTE')
+      .gte('business_date', getRelativeBusinessDate(-29));
+
+    if (branchId) {
+      ingQuery = ingQuery.eq('branch_id', branchId);
+      wasteQuery = wasteQuery.eq('branch_id', branchId);
+    }
+
+    const [ingRes, wasteRes] = await Promise.all([ingQuery, wasteQuery]);
+
+    if (ingRes.error) {
+      if (ingRes.error.code === '42P01') {
+        return {
+          total_ingredients: 0,
+          critical_count: 0,
+          waste_30d_rupiah: 0,
+          items: [],
+          note: 'Tabel bahan baku belum diaktifkan pada database ini.',
+        };
+      }
+      throw new Error(`Gagal membaca bahan baku: ${ingRes.error.message}`);
+    }
+
+    const allIngs = (ingRes.data || []).map((row) => {
+      const current = Number(row.current_stock || 0);
+      const minAlert = Number(row.min_stock_alert || 0);
+      return {
+        ingredient_id: row.id,
+        branch_id: row.branch_id,
+        sku: row.sku,
+        name: row.name,
+        base_unit: row.base_unit,
+        purchase_unit: row.purchase_unit,
+        current_stock: current,
+        min_stock_alert: minAlert,
+        is_critical: current <= minAlert,
+      };
+    });
+
+    const filtered =
+      filter === 'CRITICAL' ? allIngs.filter((i) => i.is_critical) : allIngs;
+
+    const waste30d = (!wasteRes.error && wasteRes.data ? wasteRes.data : []).reduce(
+      (sum, w) => sum + Number(w.total_cost || 0),
+      0
+    );
+
+    return {
+      filter,
+      total_ingredients: allIngs.length,
+      critical_count: allIngs.filter((i) => i.is_critical).length,
+      waste_30d_rupiah: waste30d,
+      items: filtered.slice(0, 30),
+    };
+  },
+};

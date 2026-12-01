@@ -262,4 +262,26 @@ describe('Auto-Ledger Calculation Engine (auto-ledger.ts)', () => {
     expect(products[1].quantity_sold).toBe(2);
     expect(products[1].revenue).toBe(50000);
   });
+
+  it('deducts wasteLosses from overall, branch, and daily net_profit cleanly', () => {
+    const report = calculateFinancialReport({
+      transactions: mockTransactions,
+      expenses: mockExpenses,
+      branches: mockBranches,
+      wasteLosses: [
+        { branch_id: 'b1', business_date: '2026-10-15', amount: 7500 },
+      ],
+      startDate: '2026-10-15',
+      endDate: '2026-10-16',
+    });
+
+    expect(report.metrics.total_waste_loss).toBe(7500);
+    // Gross profit 140.000 - expenses 100.000 - waste 7.500 = 32.500
+    expect(report.metrics.net_profit).toBe(32500);
+
+    const b1 = report.branch_performance.find((b) => b.branch_id === 'b1')!;
+    expect(b1.net_profit).toBe(12500); // 20.000 - 7.500
+
+    expect(report.daily_timeline[0].net_profit).toBe(12500);
+  });
 });

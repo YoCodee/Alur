@@ -41,8 +41,14 @@ export function apiError(code: string, message: string, status = 400, details?: 
  * Maps known PostgreSQL / RPC errors to standardized HTTP responses.
  */
 export function handleApiError(err: unknown) {
-  if (err instanceof Error) {
-    const msg = err.message;
+  const msg =
+    err instanceof Error
+      ? err.message
+      : err && typeof err === 'object' && 'message' in err && typeof (err as { message: unknown }).message === 'string'
+      ? (err as { message: string }).message
+      : null;
+
+  if (msg !== null) {
 
     // Handle RPC exceptions formatted as "CODE" or "CODE:detail"
     if (msg.includes('UNAUTHENTICATED')) {

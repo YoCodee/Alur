@@ -45,7 +45,7 @@ const salesItemSchema = z
 const salesRowSchema = z
   .object({
     transaction_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
-    payment_method: z.enum(['CASH', 'QRIS_SIM']).default('CASH'),
+    payment_method: z.enum(['CASH', 'QRIS', 'TRANSFER', 'QRIS_SIM']).default('CASH'),
     items: z.array(salesItemSchema).min(1),
   })
   .strict();
@@ -56,6 +56,20 @@ const expenseRowSchema = z
     category: z.enum(EXPENSE_CATEGORIES),
     description: z.string().trim().min(1).max(500),
     amount: z.coerce.number().int().min(1),
+  })
+  .strict();
+
+const ingredientRowSchema = z
+  .object({
+    sku: z.string().trim().min(1).max(50),
+    name: z.string().trim().min(2).max(150),
+    category: z.string().trim().min(1).max(80).optional(),
+    base_unit: z.enum(['g', 'ml', 'pcs']),
+    purchase_unit: z.string().trim().max(40).optional(),
+    conversion_factor: z.coerce.number().positive().optional(),
+    current_stock: z.coerce.number().min(0).optional(),
+    min_stock_alert: z.coerce.number().min(0).optional(),
+    cost_per_1000_units: z.coerce.number().int().min(0),
   })
   .strict();
 
@@ -77,7 +91,12 @@ export async function POST(
     const { supabase, orgId } = owner.context;
 
     const dataType = params.type?.toUpperCase();
-    if (dataType !== 'PRODUCTS' && dataType !== 'SALES' && dataType !== 'EXPENSES') {
+    if (
+      dataType !== 'PRODUCTS' &&
+      dataType !== 'INGREDIENTS' &&
+      dataType !== 'SALES' &&
+      dataType !== 'EXPENSES'
+    ) {
       return apiError('VALIDATION_ERROR', 'Jenis impor tidak dikenal.', 400);
     }
 
@@ -116,6 +135,21 @@ export async function POST(
         return apiError('VALIDATION_ERROR', `Data produk tidak valid: ${issues}`, 400);
       }
       const { data, error } = await supabase.rpc('import_products_batch', {
+        p_branch_id: branch_id,
+        p_rows: rowsParsed.data,
+      });
+      if (error) throw error;
+      result = (data as Record<string, unknown>) || {};
+    } else if (dataType === 'INGREDIENTS') {
+      const rowsParsed = z.array(ingredientRowSchema).min(1).max(MAX_ROWS).safeParse(rows);
+      if (!rowsParsed.success) {
+        const issues = rowsParsed.error.issues
+          .map((issue) => `baris ${String(issue.path[0] ?? '')}: ${issue.message}`)
+          .slice(0, 3)
+          .join(', ');
+        return apiError('VALIDATION_ERROR', `Data bahan baku tidak valid: ${issues}`, 400);
+      }
+      const { data, error } = await supabase.rpc('import_ingredients_batch', {
         p_branch_id: branch_id,
         p_rows: rowsParsed.data,
       });

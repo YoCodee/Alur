@@ -36,10 +36,23 @@ export const importRowSchemas: Record<MigrationDataType, z.ZodTypeAny> = {
       min_stock_alert: z.coerce.number({ message: 'Stok minimum wajib angka' }).int().min(0).optional(),
     })
     .strict(),
+  INGREDIENTS: z
+    .object({
+      sku: z.string().trim().min(1, 'SKU bahan wajib diisi').max(50),
+      name: z.string().trim().min(2, 'Nama bahan minimal 2 karakter').max(150),
+      category: z.string().trim().min(1).max(80).optional(),
+      base_unit: z.enum(['g', 'ml', 'pcs'], { message: 'Satuan harus g, ml, atau pcs' }),
+      purchase_unit: z.string().trim().max(40).optional(),
+      conversion_factor: z.coerce.number({ message: 'Konversi wajib angka' }).positive('Konversi harus > 0').optional(),
+      current_stock: z.coerce.number({ message: 'Stok awal bahan wajib angka' }).min(0, 'Stok awal tidak boleh negatif').optional(),
+      min_stock_alert: z.coerce.number({ message: 'Stok minimum wajib angka' }).min(0).optional(),
+      cost_per_1000_units: z.coerce.number({ message: 'Modal per 1000 wajib angka' }).int().min(0, 'Modal tidak boleh negatif'),
+    })
+    .strict(),
   SALES: z
     .object({
       transaction_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Tanggal harus format YYYY-MM-DD'),
-      payment_method: z.enum(['CASH', 'QRIS_SIM'], { message: 'Metode pembayaran harus CASH atau QRIS' }),
+      payment_method: z.enum(['CASH', 'QRIS', 'TRANSFER', 'QRIS_SIM'], { message: 'Metode pembayaran harus CASH, QRIS, atau TRANSFER' }),
       sku: z.string().trim().min(1, 'SKU wajib diisi').max(50),
       quantity: z.coerce.number({ message: 'Jumlah wajib angka' }).int().min(1, 'Jumlah minimal 1'),
       unit_price: z.coerce.number({ message: 'Harga wajib angka' }).int().min(0, 'Harga tidak boleh negatif').optional(),
@@ -157,7 +170,7 @@ function finalizeRows(rawRows: Record<string, string>[], type: MigrationDataType
 
     // Normalize typed cells before validation.
     const dateField = type === 'EXPENSES' ? 'expense_date' : 'transaction_date';
-    if (type !== 'PRODUCTS' && data[dateField]) {
+    if ((type === 'SALES' || type === 'EXPENSES') && data[dateField]) {
       const iso =
         parseDateCell(data[dateField]) ??
         excelSerialToISO(Number(data[dateField]));
@@ -165,23 +178,32 @@ function finalizeRows(rawRows: Record<string, string>[], type: MigrationDataType
       else errors.push(`Format tanggal tidak dikenal: "${data[dateField]}"`);
     }
 
-    for (const moneyField of ['cost_price', 'selling_price', 'unit_price', 'amount']) {
+    for (const moneyField of ['cost_price', 'selling_price', 'unit_price', 'amount', 'cost_per_1000_units']) {
       if (data[moneyField]) {
         const parsedMoney = parseMoney(data[moneyField]);
         if (parsedMoney === null) errors.push(`"${data[moneyField]}" bukan angka uang yang valid`);
         else data[moneyField] = String(parsedMoney);
       }
     }
-    for (const countField of ['stock', 'min_stock_alert', 'quantity']) {
+    for (const countField of ['stock', 'min_stock_alert', 'quantity', 'current_stock', 'conversion_factor']) {
       if (data[countField]) {
         const parsedCount = parseMoney(data[countField]);
         if (parsedCount === null) errors.push(`"${data[countField]}" bukan angka yang valid`);
         else data[countField] = String(parsedCount);
       }
     }
+    if (type === 'INGREDIENTS' && data.base_unit) {
+      data.base_unit = data.base_unit.toLowerCase().trim();
+    }
     if (type === 'SALES' && data.payment_method) {
-      const pm = data.payment_method.toUpperCase();
-      data.payment_method = pm.includes('QRIS') ? 'QRIS_SIM' : pm === 'CASH' ? 'CASH' : data.payment_method;
+      const pm = data.payment_method.toUpperCase().trim();
+      data.payment_method = pm.includes('QRIS')
+        ? 'QRIS'
+        : pm.includes('TRANSFER') || pm === 'TF'
+        ? 'TRANSFER'
+        : pm === 'CASH' || pm === 'TUNAI'
+        ? 'CASH'
+        : data.payment_method;
     }
 
     // Drop empty cells: optional fields must stay ABSENT, not '' (which

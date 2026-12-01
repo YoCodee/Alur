@@ -390,7 +390,7 @@ export function generatePrintableReportHtml(
           ${report.revenue_by_payment_method
             .map(
               (pm) => `<tr>
-                <td>${pm.payment_method === 'CASH' ? 'Tunai (CASH)' : pm.payment_method === 'QRIS_SIM' ? 'QRIS Digital' : pm.payment_method}</td>
+                <td>${pm.payment_method === 'CASH' ? 'Cash (Tunai)' : pm.payment_method === 'QRIS' || pm.payment_method === 'QRIS_SIM' ? 'QRIS' : pm.payment_method === 'TRANSFER' ? 'Transfer Bank' : pm.payment_method}</td>
                 <td class="text-right font-mono">${formatRupiah(pm.total_amount)}</td>
                 <td class="text-right">${pm.percentage_of_revenue}%</td>
               </tr>`

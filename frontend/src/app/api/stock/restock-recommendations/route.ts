@@ -27,6 +27,7 @@ interface ProductRow {
   sku: string;
   name: string;
   category: string;
+  inventory_mode?: string;
   cost_price: number;
   selling_price: number;
   stock: number;
@@ -170,11 +171,11 @@ export async function GET(request: NextRequest) {
     const branchMap = new Map<string, string>();
     (branches || []).forEach((branch) => branchMap.set(branch.id, branch.name));
 
-    // 3. Produk aktif (opsional filter cabang)
+    // 3. Produk aktif DIRECT retail (menu RECIPE direncanakan lewat BOM bahan baku)
     let productQuery = supabase
       .from('products')
       .select(
-        'id, branch_id, sku, name, category, cost_price, selling_price, stock, min_stock_alert'
+        'id, branch_id, sku, name, category, inventory_mode, cost_price, selling_price, stock, min_stock_alert'
       )
       .eq('org_id', profile.org_id)
       .eq('is_active', true);
@@ -183,10 +184,27 @@ export async function GET(request: NextRequest) {
       productQuery = productQuery.eq('branch_id', filterBranchId);
     }
 
+    let productList: ProductRow[] = [];
     const { data: products, error: productError } = await productQuery;
-    if (productError) return handleApiError(productError);
-
-    const productList = (products || []) as ProductRow[];
+    if (productError) {
+      if (productError.code === '42703') {
+        let fbQuery = supabase
+          .from('products')
+          .select('id, branch_id, sku, name, category, cost_price, selling_price, stock, min_stock_alert')
+          .eq('org_id', profile.org_id)
+          .eq('is_active', true);
+        if (filterBranchId) fbQuery = fbQuery.eq('branch_id', filterBranchId);
+        const { data: fbProducts, error: fbErr } = await fbQuery;
+        if (fbErr) return handleApiError(fbErr);
+        productList = (fbProducts || []) as ProductRow[];
+      } else {
+        return handleApiError(productError);
+      }
+    } else {
+      productList = ((products || []) as ProductRow[]).filter(
+        (p) => (p.inventory_mode || 'DIRECT') === 'DIRECT'
+      );
+    }
 
     // 4. Riwayat qty terjual harian per produk.
     // Diambil berhalaman karena PostgREST membatasi 1000 baris per permintaan.

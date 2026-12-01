@@ -41,6 +41,12 @@ export interface LedgerExpense {
   is_anomaly?: boolean;
 }
 
+export interface LedgerWasteLoss {
+  branch_id: string;
+  business_date: string; // YYYY-MM-DD
+  amount: number;
+}
+
 export interface LedgerBranch {
   id: string;
   name: string;
@@ -110,6 +116,7 @@ export interface FinancialReportSummary {
     gross_profit: number;
     gross_margin_pct: number;
     total_expenses: number;
+    total_waste_loss?: number;
     net_profit: number;
     net_margin_pct: number;
     total_transactions: number;
@@ -135,11 +142,19 @@ export interface FinancialReportSummary {
 export function calculateFinancialReport(params: {
   transactions: LedgerTransaction[];
   expenses: LedgerExpense[];
+  wasteLosses?: LedgerWasteLoss[];
   branches?: LedgerBranch[];
   startDate?: string;
   endDate?: string;
 }): FinancialReportSummary {
-  const { transactions = [], expenses = [], branches = [], startDate, endDate } = params;
+  const {
+    transactions = [],
+    expenses = [],
+    wasteLosses = [],
+    branches = [],
+    startDate,
+    endDate,
+  } = params;
 
   // Determine period boundaries
   let minDate = startDate || '';
@@ -181,7 +196,8 @@ export function calculateFinancialReport(params: {
   const gross_margin_pct = total_revenue > 0 ? Number(((gross_profit / total_revenue) * 100).toFixed(2)) : 0;
 
   const total_expenses = expenses.reduce((sum, exp) => sum + Math.max(0, Math.round(exp.amount || 0)), 0);
-  const net_profit = gross_profit - total_expenses;
+  const total_waste_loss = wasteLosses.reduce((sum, w) => sum + Math.max(0, Math.round(w.amount || 0)), 0);
+  const net_profit = gross_profit - total_expenses - total_waste_loss;
   const net_margin_pct = total_revenue > 0 ? Number(((net_profit / total_revenue) * 100).toFixed(2)) : 0;
 
   const total_transactions = completedTx.length;
@@ -198,8 +214,8 @@ export function calculateFinancialReport(params: {
   // Breakdown aggregations
   const expenses_by_category = aggregateExpensesByCategory(expenses, total_expenses);
   const revenue_by_payment_method = aggregateRevenueByPaymentMethod(completedTx, total_revenue);
-  const branch_performance = aggregateBranchPerformance(completedTx, expenses, branches, totalDays);
-  const daily_timeline = aggregateDailyFinancialTimeline(completedTx, expenses, minDate, maxDate);
+  const branch_performance = aggregateBranchPerformance(completedTx, expenses, branches, totalDays, wasteLosses);
+  const daily_timeline = aggregateDailyFinancialTimeline(completedTx, expenses, minDate, maxDate, wasteLosses);
   const top_products = aggregateProductSalesPerformance(completedTx);
 
   return {
@@ -214,6 +230,7 @@ export function calculateFinancialReport(params: {
       gross_profit,
       gross_margin_pct,
       total_expenses,
+      total_waste_loss,
       net_profit,
       net_margin_pct,
       total_transactions,
@@ -316,7 +333,8 @@ export function aggregateBranchPerformance(
   transactions: LedgerTransaction[],
   expenses: LedgerExpense[],
   branches: LedgerBranch[] = [],
-  totalDays: number = 1
+  totalDays: number = 1,
+  wasteLosses: LedgerWasteLoss[] = []
 ): BranchPerformanceSummary[] {
   const branchMap = new Map<string, {
     branch_name: string;
@@ -324,6 +342,7 @@ export function aggregateBranchPerformance(
     revenue: number;
     cogs: number;
     expenses: number;
+    waste: number;
     tx_count: number;
   }>();
 
@@ -335,6 +354,7 @@ export function aggregateBranchPerformance(
       revenue: 0,
       cogs: 0,
       expenses: 0,
+      waste: 0,
       tx_count: 0,
     });
   });
@@ -350,6 +370,7 @@ export function aggregateBranchPerformance(
         revenue: 0,
         cogs: 0,
         expenses: 0,
+        waste: 0,
         tx_count: 0,
       });
     }
@@ -369,6 +390,7 @@ export function aggregateBranchPerformance(
         revenue: 0,
         cogs: 0,
         expenses: 0,
+        waste: 0,
         tx_count: 0,
       });
     }
@@ -376,11 +398,18 @@ export function aggregateBranchPerformance(
     data.expenses += Math.max(0, Math.round(exp.amount || 0));
   });
 
+  // Aggregate waste losses
+  wasteLosses.forEach((w) => {
+    const bid = w.branch_id;
+    if (!branchMap.has(bid)) return;
+    branchMap.get(bid)!.waste += Math.max(0, Math.round(w.amount || 0));
+  });
+
   const summaries: BranchPerformanceSummary[] = [];
   branchMap.forEach((val, branch_id) => {
     const gross_profit = val.revenue - val.cogs;
     const gross_margin_pct = val.revenue > 0 ? Number(((gross_profit / val.revenue) * 100).toFixed(2)) : 0;
-    const net_profit = gross_profit - val.expenses;
+    const net_profit = gross_profit - val.expenses - val.waste;
     const net_margin_pct = val.revenue > 0 ? Number(((net_profit / val.revenue) * 100).toFixed(2)) : 0;
     const average_ticket = val.tx_count > 0 ? Math.round(val.revenue / val.tx_count) : 0;
     const expectedTarget = val.daily_target * totalDays;
@@ -413,12 +442,14 @@ export function aggregateDailyFinancialTimeline(
   transactions: LedgerTransaction[],
   expenses: LedgerExpense[],
   startDate: string,
-  endDate: string
+  endDate: string,
+  wasteLosses: LedgerWasteLoss[] = []
 ): DailyFinancialPoint[] {
   const dateMap = new Map<string, {
     revenue: number;
     cogs: number;
     expenses: number;
+    waste: number;
     tx_count: number;
   }>();
 
@@ -429,7 +460,7 @@ export function aggregateDailyFinancialTimeline(
 
   while (cur <= end) {
     const dateStr = cur.toISOString().slice(0, 10);
-    dateMap.set(dateStr, { revenue: 0, cogs: 0, expenses: 0, tx_count: 0 });
+    dateMap.set(dateStr, { revenue: 0, cogs: 0, expenses: 0, waste: 0, tx_count: 0 });
     cur.setDate(cur.getDate() + 1);
   }
 
@@ -454,13 +485,21 @@ export function aggregateDailyFinancialTimeline(
     }
   });
 
+  // Tally waste losses
+  wasteLosses.forEach((w) => {
+    const d = w.business_date;
+    if (dateMap.has(d)) {
+      dateMap.get(d)!.waste += Math.max(0, Math.round(w.amount || 0));
+    }
+  });
+
   const timeline: DailyFinancialPoint[] = [];
   const sortedDates = Array.from(dateMap.keys()).sort();
 
   for (const date of sortedDates) {
     const val = dateMap.get(date)!;
     const gross_profit = val.revenue - val.cogs;
-    const net_profit = gross_profit - val.expenses;
+    const net_profit = gross_profit - val.expenses - val.waste;
 
     timeline.push({
       date,

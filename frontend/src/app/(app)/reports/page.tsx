@@ -490,9 +490,11 @@ export default function ReportsPage() {
                           <div className="flex items-center justify-between text-xs">
                             <span className="font-bold text-slate-700">
                               {pm.payment_method === 'CASH'
-                                ? 'Tunai'
-                                : pm.payment_method === 'QRIS_SIM'
+                                ? 'Cash (Tunai)'
+                                : pm.payment_method === 'QRIS' || pm.payment_method === 'QRIS_SIM'
                                 ? 'QRIS'
+                                : pm.payment_method === 'TRANSFER'
+                                ? 'Transfer'
                                 : pm.payment_method}
                             </span>
                             <span className="font-mono font-bold text-slate-900">
@@ -547,6 +549,14 @@ export default function ReportsPage() {
                         <span>Beban Operasional</span>
                         <span className="font-mono text-rose-600">-{formatRupiah(report.metrics.total_expenses)}</span>
                       </div>
+                      {(report.metrics.total_waste_loss ?? 0) > 0 && (
+                        <div className="flex justify-between items-center gap-3 py-2 border-b border-slate-100 text-slate-600">
+                          <span>Kerugian Bahan / Waste</span>
+                          <span className="font-mono text-rose-600">
+                            -{formatRupiah(report.metrics.total_waste_loss ?? 0)}
+                          </span>
+                        </div>
+                      )}
                       <div className="flex justify-between items-center gap-3 rounded-lg bg-sage-50 px-3 py-3 font-bold text-sm text-sage-800">
                         <span>Laba Bersih</span>
                         <span className="font-mono">{formatRupiah(report.metrics.net_profit)}</span>

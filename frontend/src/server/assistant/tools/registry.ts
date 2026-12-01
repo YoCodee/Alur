@@ -7,7 +7,11 @@ import {
   getExpenseBreakdownTool,
   getOpenRecommendationsTool,
 } from './expenses';
-import { getForecastsTool, getStockStatusTool } from './stock';
+import {
+  getForecastsTool,
+  getIngredientStatusTool,
+  getStockStatusTool,
+} from './stock';
 import { ToolDefinition } from './types';
 
 /** All read-only business data tools the assistant may call. */
@@ -16,6 +20,7 @@ export const assistantTools: ToolDefinition[] = [
   getTopProductsTool,
   getBranchComparisonTool,
   getStockStatusTool,
+  getIngredientStatusTool,
   getForecastsTool,
   getExpenseBreakdownTool,
   getOpenRecommendationsTool,

@@ -19,6 +19,7 @@ import {
   Boxes,
   LayoutGrid,
   Compass,
+  BellRing,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { AlurLogoIcon } from '@/components/ui/alur-logo';
@@ -129,6 +130,7 @@ export default function AppLayout({
   const router = useRouter();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [profile, setProfile] = useState<UserProfile | null>(null);
+  const [pendingRestockCount, setPendingRestockCount] = useState<number>(0);
   const [searchNav, setSearchNav] = useState('');
   const searchInputRef = useRef<HTMLInputElement>(null);
 
@@ -149,6 +151,16 @@ export default function AppLayout({
           const json = await res.json();
           if (isMounted && json?.data) {
             setProfile(json.data);
+            if (json.data.role === 'OWNER') {
+              fetch('/api/purchase-orders/recommendations')
+                .then((r) => (r.ok ? r.json() : null))
+                .then((recJson) => {
+                  if (isMounted && recJson?.data?.total_drafts) {
+                    setPendingRestockCount(Number(recJson.data.total_drafts) || 0);
+                  }
+                })
+                .catch(() => {});
+            }
           }
         }
       } catch {
@@ -413,6 +425,17 @@ export default function AppLayout({
                 {currentItem?.name || 'Area Kerja'}
               </span>
             </div>
+
+            {/* Notifikasi Restock Vendor untuk Owner */}
+            {!isCashier && pendingRestockCount > 0 && (
+              <Link
+                href="/inventory?tab=vendors"
+                className="inline-flex items-center gap-2 rounded-full border border-orange-200 bg-orange-50 px-3 py-1.5 text-xs font-semibold text-orange-800 transition-colors hover:bg-orange-100"
+              >
+                <BellRing className="h-3.5 w-3.5 text-orange-600 animate-pulse" />
+                <span>{pendingRestockCount} Pesanan Vendor Siap Approve</span>
+              </Link>
+            )}
 
           </header>
 

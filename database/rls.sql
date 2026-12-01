@@ -24,14 +24,25 @@ alter table stock_transfers enable row level security;
 alter table forecasts enable row level security;
 alter table ml_recommendations enable row level security;
 alter table import_jobs enable row level security;
+alter table ingredients enable row level security;
+alter table product_recipes enable row level security;
+alter table product_modifiers enable row level security;
+alter table ingredient_movements enable row level security;
+alter table ingredient_transfers enable row level security;
+alter table vendors enable row level security;
+alter table purchase_orders enable row level security;
+alter table purchase_order_items enable row level security;
+alter table pos_shifts enable row level security;
+alter table shift_cash_movements enable row level security;
 
 -- ---------------------------------------------------------------------------
 -- 2. Table-level GRANT to authenticated and anon
 --    (Supabase requires explicit grants for RLS to be useful)
 -- ---------------------------------------------------------------------------
 
--- organizations: SELECT only (created by server/service role)
+-- organizations: SELECT + UPDATE (WA morning settings for OWNER)
 grant select on organizations to authenticated;
+grant update (owner_whatsapp, wa_morning_enabled, last_wa_briefing_date) on organizations to authenticated;
 
 -- profiles: SELECT only (created by server/service role)
 grant select on profiles to authenticated;
@@ -43,9 +54,31 @@ grant update (name, location, daily_target, is_active) on branches to authentica
 -- products: SELECT + INSERT + DELETE for authenticated
 -- UPDATE only on non-stock columns (D6 enforcement — Ambiguity #1 resolution)
 grant select, insert, delete on products to authenticated;
-grant update (sku, name, category, cost_price, selling_price, min_stock_alert, aliases, is_active, updated_at) on products to authenticated;
+grant update (sku, barcode, name, category, inventory_mode, cost_price, selling_price, min_stock_alert, vendor_id, min_order_qty, aliases, is_active, updated_at) on products to authenticated;
 -- NOTE: `stock` column is intentionally EXCLUDED from UPDATE grant.
 -- RPCs (SECURITY DEFINER, running as postgres) bypass this restriction.
+
+-- ingredients: SELECT + INSERT + DELETE for authenticated
+-- `current_stock` is EXCLUDED from UPDATE grant (mutated strictly via RPCs)
+grant select, insert, delete on ingredients to authenticated;
+grant update (sku, name, category, base_unit, purchase_unit, conversion_factor, min_stock_alert, cost_per_1000_units, vendor_id, min_order_qty, is_active, updated_at) on ingredients to authenticated;
+
+-- vendors, purchase_orders, purchase_order_items
+grant select, insert, update, delete on vendors to authenticated;
+grant select on purchase_orders to authenticated;
+grant update (wa_delivery_mode, wa_sent_at) on purchase_orders to authenticated;
+grant select on purchase_order_items to authenticated;
+-- pos_shifts & shift_cash_movements: SELECT only; write strictly via SECURITY DEFINER RPCs
+grant select on pos_shifts to authenticated;
+grant select on shift_cash_movements to authenticated;
+
+-- product_recipes & product_modifiers: SELECT + INSERT + UPDATE + DELETE for authenticated (RLS restricts write to OWNER)
+grant select, insert, update, delete on product_recipes to authenticated;
+grant select, insert, update, delete on product_modifiers to authenticated;
+
+-- ingredient_movements & ingredient_transfers: SELECT only (created via SECURITY DEFINER RPCs)
+grant select on ingredient_movements to authenticated;
+grant select on ingredient_transfers to authenticated;
 
 -- transactions: SELECT only (created only via RPC create_sale / import_sales_batch)
 grant select on transactions to authenticated;
@@ -69,8 +102,8 @@ grant select on forecasts to authenticated;
 grant select on ml_recommendations to authenticated;
 grant update (is_resolved, resolved_at) on ml_recommendations to authenticated;
 
--- import_jobs: SELECT only (created by server)
-grant select on import_jobs to authenticated;
+-- import_jobs: SELECT + INSERT for authenticated (RLS restricts to OWNER)
+grant select, insert on import_jobs to authenticated;
 
 -- ---------------------------------------------------------------------------
 -- 3. RLS Policies
@@ -80,6 +113,11 @@ grant select on import_jobs to authenticated;
 -- SELECT: members of the org
 create policy organizations_select on organizations for select using (
   id = auth_org_id()
+);
+create policy organizations_update on organizations for update using (
+  id = auth_org_id() and auth_role() = 'OWNER'
+) with check (
+  id = auth_org_id() and auth_role() = 'OWNER'
 );
 
 -- ===== profiles =====
@@ -214,4 +252,116 @@ create policy ml_recommendations_update on ml_recommendations for update using (
 create policy import_jobs_select on import_jobs for select using (
   org_id = auth_org_id() and auth_role() = 'OWNER'
 );
--- No INSERT/UPDATE/DELETE policies — created by server
+create policy import_jobs_insert on import_jobs for insert with check (
+  org_id = auth_org_id() and auth_role() = 'OWNER'
+);
+
+-- ===== ingredients =====
+create policy ingredients_select on ingredients for select using (
+  org_id = auth_org_id()
+  and (auth_role() = 'OWNER' or branch_id = auth_branch_id())
+);
+create policy ingredients_insert on ingredients for insert with check (
+  org_id = auth_org_id() and auth_role() = 'OWNER'
+);
+create policy ingredients_update on ingredients for update using (
+  org_id = auth_org_id() and auth_role() = 'OWNER'
+) with check (
+  org_id = auth_org_id() and auth_role() = 'OWNER'
+);
+create policy ingredients_delete on ingredients for delete using (
+  org_id = auth_org_id() and auth_role() = 'OWNER'
+);
+
+-- ===== product_recipes =====
+create policy product_recipes_select on product_recipes for select using (
+  org_id = auth_org_id()
+  and (auth_role() = 'OWNER' or branch_id = auth_branch_id())
+);
+create policy product_recipes_insert on product_recipes for insert with check (
+  org_id = auth_org_id() and auth_role() = 'OWNER'
+);
+create policy product_recipes_update on product_recipes for update using (
+  org_id = auth_org_id() and auth_role() = 'OWNER'
+) with check (
+  org_id = auth_org_id() and auth_role() = 'OWNER'
+);
+create policy product_recipes_delete on product_recipes for delete using (
+  org_id = auth_org_id() and auth_role() = 'OWNER'
+);
+
+-- ===== product_modifiers =====
+create policy product_modifiers_select on product_modifiers for select using (
+  org_id = auth_org_id()
+  and (auth_role() = 'OWNER' or branch_id = auth_branch_id())
+);
+create policy product_modifiers_insert on product_modifiers for insert with check (
+  org_id = auth_org_id() and auth_role() = 'OWNER'
+);
+create policy product_modifiers_update on product_modifiers for update using (
+  org_id = auth_org_id() and auth_role() = 'OWNER'
+) with check (
+  org_id = auth_org_id() and auth_role() = 'OWNER'
+);
+create policy product_modifiers_delete on product_modifiers for delete using (
+  org_id = auth_org_id() and auth_role() = 'OWNER'
+);
+
+-- ===== ingredient_movements =====
+create policy ingredient_movements_select on ingredient_movements for select using (
+  org_id = auth_org_id()
+  and (auth_role() = 'OWNER' or branch_id = auth_branch_id())
+);
+
+-- ===== ingredient_transfers =====
+create policy ingredient_transfers_select on ingredient_transfers for select using (
+  org_id = auth_org_id()
+  and (auth_role() = 'OWNER'
+       or from_branch_id = auth_branch_id()
+       or to_branch_id = auth_branch_id())
+);
+
+
+-- ===== vendors =====
+create policy vendors_select on vendors for select using (
+  org_id = auth_org_id()
+);
+create policy vendors_insert on vendors for insert with check (
+  org_id = auth_org_id() and auth_role() = 'OWNER'
+);
+create policy vendors_update on vendors for update using (
+  org_id = auth_org_id() and auth_role() = 'OWNER'
+) with check (
+  org_id = auth_org_id() and auth_role() = 'OWNER'
+);
+create policy vendors_delete on vendors for delete using (
+  org_id = auth_org_id() and auth_role() = 'OWNER'
+);
+
+-- ===== purchase_orders =====
+create policy purchase_orders_select on purchase_orders for select using (
+  org_id = auth_org_id()
+  and (auth_role() = 'OWNER' or branch_id = auth_branch_id())
+);
+create policy purchase_orders_update on purchase_orders for update using (
+  org_id = auth_org_id() and auth_role() = 'OWNER'
+) with check (
+  org_id = auth_org_id() and auth_role() = 'OWNER'
+);
+
+-- ===== purchase_order_items =====
+create policy purchase_order_items_select on purchase_order_items for select using (
+  org_id = auth_org_id()
+);
+
+-- ===== pos_shifts =====
+create policy pos_shifts_select on pos_shifts for select using (
+  org_id = auth_org_id()
+  and (auth_role() = 'OWNER' or branch_id = auth_branch_id())
+);
+
+-- ===== shift_cash_movements =====
+create policy shift_cash_movements_select on shift_cash_movements for select using (
+  org_id = auth_org_id()
+  and (auth_role() = 'OWNER' or branch_id = auth_branch_id())
+);
